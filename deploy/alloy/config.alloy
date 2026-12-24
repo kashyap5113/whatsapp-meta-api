@@ -1,0 +1,28 @@
+// Sends the logs of every Relay container to Loki.
+discovery.docker "relay" {
+  host = "unix:///var/run/docker.sock"
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=relay"]
+  }
+}
+
+discovery.relabel "relay" {
+  targets = discovery.docker.relay.targets
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+loki.source.docker "relay" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.relay.output
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

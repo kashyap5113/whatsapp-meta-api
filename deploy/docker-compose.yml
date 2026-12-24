@@ -1,0 +1,157 @@
+# Start:            docker compose up -d --build
+# With monitoring:  docker compose --profile monitoring up -d --build
+name: relay
+
+x-backend: &backend
+  image: ${IMAGE_PREFIX:-relay}-backend:${IMAGE_TAG:-latest}
+  build: ../backend
+  restart: unless-stopped
+  env_file: .env
+  environment:
+    DEBUG: "0"
+    APP_URL: https://${DOMAIN:?Set DOMAIN in deploy/.env}
+    ALLOWED_HOSTS: ${DOMAIN},api,localhost
+    NUM_PROXIES: "1"
+    DATABASE_URL: postgresql://relay:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/relay
+    VALKEY_URL: redis://valkey:6379
+    RABBITMQ_URL: amqp://relay:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in deploy/.env}@rabbitmq:5672//
+    MEDIA_ROOT: /media
+  volumes: [media:/media]
+  logging: &logging
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+x-after-migrate: &after-migrate
+  migrate: { condition: service_completed_successfully }
+  rabbitmq: { condition: service_healthy }
+  valkey: { condition: service_healthy }
+
+services:
+  nginx:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment: { DOMAIN: "${DOMAIN}" }
+    volumes:
+      - ./nginx/relay.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - certs:/etc/letsencrypt:ro
+      - acme:/var/www/acme:ro
+    # The loop picks up renewed certificates.
+    entrypoint: ["sh", "-c", "(while :; do sleep 6h; nginx -s reload; done) & exec /docker-entrypoint.sh nginx -g 'daemon off;'"]
+    depends_on: [frontend, api]
+    logging: *logging
+
+  certbot:
+    image: certbot/certbot
+    restart: unless-stopped
+    volumes: [certs:/etc/letsencrypt, acme:/var/www/acme]
+    entrypoint: ["sh", "-c", "trap exit TERM; while :; do certbot renew --webroot -w /var/www/acme --quiet; sleep 12h & wait $${!}; done"]
+    logging: *logging
+
+  frontend:
+    image: ${IMAGE_PREFIX:-relay}-frontend:${IMAGE_TAG:-latest}
+    build: ../frontend
+    restart: unless-stopped
+    logging: *logging
+
+  api:
+    <<: *backend
+    depends_on: *after-migrate
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  worker:
+    <<: *backend
+    command: celery -A config worker --loglevel info --concurrency ${WORKER_CONCURRENCY:-4}
+    stop_grace_period: 1m
+    depends_on: *after-migrate
+
+  # Run exactly one of these, or scheduled work runs twice.
+  beat:
+    <<: *backend
+    command: celery -A config beat --loglevel info --schedule /tmp/beat
+    depends_on: *after-migrate
+
+  migrate:
+    <<: *backend
+    command: python manage.py migrate --noinput
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment: { POSTGRES_USER: relay, POSTGRES_DB: relay, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}" }
+    volumes: [postgres:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "relay"], interval: 5s, timeout: 3s, retries: 20 }
+    logging: *logging
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    command: valkey-server --save "" --appendonly no --maxmemory 256mb --maxmemory-policy volatile-lru
+    healthcheck: { test: ["CMD", "valkey-cli", "ping"], interval: 5s, timeout: 3s, retries: 20 }
+    logging: *logging
+
+  rabbitmq:
+    image: rabbitmq:4-alpine
+    restart: unless-stopped
+    hostname: rabbitmq # the data folder is named after it
+    environment: { RABBITMQ_DEFAULT_USER: relay, RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD}" }
+    volumes:
+      - rabbitmq:/var/lib/rabbitmq
+      - ./rabbitmq-plugins:/etc/rabbitmq/enabled_plugins:ro
+    healthcheck: { test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"], interval: 10s, timeout: 10s, retries: 12, start_period: 20s }
+    logging: *logging
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    volumes: [./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro, prometheus:/prometheus]
+    logging: *logging
+
+  node-exporter:
+    image: prom/node-exporter:v1.9.1
+    profiles: [monitoring]
+    restart: unless-stopped
+    command: ["--path.rootfs=/host"]
+    pid: host
+    volumes: ["/:/host:ro"]
+    logging: *logging
+
+  loki:
+    image: grafana/loki:3.5.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/relay.yml"]
+    volumes: [./loki/loki.yml:/etc/loki/relay.yml:ro, loki:/loki]
+    logging: *logging
+
+  alloy:
+    image: grafana/alloy:v1.10.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    command: ["run", "--storage.path=/var/lib/alloy/data", "/etc/alloy/config.alloy"]
+    volumes: [./alloy/config.alloy:/etc/alloy/config.alloy:ro, "/var/run/docker.sock:/var/run/docker.sock:ro"]
+    logging: *logging
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    # Only reachable from the server itself: ssh -L 3001:localhost:3001 user@server
+    ports: ["127.0.0.1:3001:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes: [./grafana/provisioning:/etc/grafana/provisioning:ro, ./grafana/dashboards:/dashboards:ro, grafana:/var/lib/grafana]
+    logging: *logging
+
+volumes: { postgres: , rabbitmq: , media: , certs: , acme: , prometheus: , loki: , grafana: }

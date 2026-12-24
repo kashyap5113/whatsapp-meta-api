@@ -1,0 +1,50 @@
+map $http_upgrade $connection_upgrade { default upgrade; '' ''; }
+limit_req_zone $binary_remote_addr zone=auth:10m rate=1r/s;
+server_tokens off;
+
+# Look names up again after a container is replaced.
+resolver 127.0.0.11 valid=10s;
+upstream frontend { zone frontend 64k; server frontend:3000 resolve; keepalive 16; }
+upstream api { zone api 64k; server api:8000 resolve; keepalive 32; }
+
+server {
+    listen 80 default_server;
+    server_name _;
+    location /.well-known/acme-challenge/ { root /var/www/acme; }
+    location / { return 301 https://${DOMAIN}$request_uri; }
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${DOMAIN};
+
+    ssl_certificate /etc/letsencrypt/live/${DOMAIN}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${DOMAIN}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:tls:10m;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+    client_max_body_size 105m; # WhatsApp documents can be 100 MB
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Connection "";
+
+    location /api/ { proxy_pass http://api; proxy_read_timeout 120s; }
+    location /api/v1/auth/login { limit_req zone=auth burst=10 nodelay; limit_req_status 429; proxy_pass http://api; }
+    location /ws/ {
+        proxy_pass http://api;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 1h;
+    }
+    location / { proxy_pass http://frontend; }
+}
