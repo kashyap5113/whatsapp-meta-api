@@ -1,5 +1,6 @@
 import json
 
+from django.core.exceptions import ValidationError as InvalidValue
 from django.db import transaction
 from django.db.models import Count, F, Q
 from django.http import FileResponse, HttpResponse, HttpResponseRedirect
@@ -19,8 +20,8 @@ from core.services import log_activity
 
 from . import spreadsheets
 from .media import INLINE, check_upload
-from .models import Contact, Conversation, MediaFile, Message
-from .serializers import BulkSerializer, ContactSerializer, ConversationDetailSerializer, ConversationSerializer, MediaSerializer, MessageSerializer, SendSerializer
+from .models import Contact, Conversation, Group, MediaFile, Message
+from .serializers import BulkSerializer, ContactSerializer, ConversationDetailSerializer, ConversationSerializer, GroupSerializer, MediaSerializer, MessageSerializer, SendSerializer
 
 SORTS = {"name": "name", "optIn": "opt_in", "last": "last_message_at", "created": "created_at"}
 
@@ -42,6 +43,11 @@ class ContactViewSet(WorkspaceViewSet):
             qs = qs.filter(match | Q(phone__contains=digits) if len(digits) > 2 else match)
         if p.get("tag"):
             qs = qs.filter(tags__contains=[p["tag"]])
+        if p.get("group"):
+            try:
+                qs = qs.filter(groups=p["group"])
+            except InvalidValue as e:
+                raise ValidationError({"group": "Unknown group."}) from e
         if p.get("optIn"):
             qs = qs.filter(opt_in=p["optIn"])
         if p.get("status"):
@@ -62,7 +68,7 @@ class ContactViewSet(WorkspaceViewSet):
 
     def perform_destroy(self, instance):
         instance.delete()
-        broadcast(self.workspace.pk, "contacts", "conversations")
+        broadcast(self.workspace.pk, "contacts", "conversations", "groups")
 
     @extend_schema(responses=dict)
     @action(detail=False)
@@ -75,7 +81,7 @@ class ContactViewSet(WorkspaceViewSet):
     @extend_schema(request=BulkSerializer, responses=dict)
     @action(detail=False, methods=["post"])
     def bulk(self, request):
-        """Tags or deletes chosen contacts, or everyone matching the filters in the query string."""
+        """Tags, groups or deletes chosen contacts, or everyone matching the filters in the query string."""
         s = BulkSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         d = s.validated_data
@@ -83,13 +89,16 @@ class ContactViewSet(WorkspaceViewSet):
         count = qs.count()
         if d["action"] == "delete":
             qs.order_by().delete()
+        elif d["action"] == "group":
+            group = get_object_or_404(Group, workspace=self.workspace, pk=d["group"])
+            group.contacts.add(*qs.order_by().values_list("pk", flat=True))
         else:
             changed = []
             for c in qs.only("pk", "tags"):
                 c.tags = list(dict.fromkeys([*c.tags, *(t.strip() for t in d["tags"] if t.strip())]))
                 changed.append(c)
             Contact.objects.bulk_update(changed, ["tags"], batch_size=1000)
-        broadcast(self.workspace.pk, "contacts", "conversations")
+        broadcast(self.workspace.pk, "contacts", "conversations", "groups")
         return Response({"count": count})
 
     @extend_schema(request=OpenApiTypes.OBJECT, responses=dict)
@@ -128,6 +137,49 @@ class ContactViewSet(WorkspaceViewSet):
         kind = "xlsx" if request.query_params.get("type") == "xlsx" else "csv"
         content, mime = spreadsheets.export(qs, kind)
         return HttpResponse(content, content_type=mime, headers={"Content-Disposition": f'attachment; filename="contacts.{kind}"'})
+
+
+class GroupViewSet(WorkspaceViewSet):
+    model = Group
+    serializer_class = GroupSerializer
+    read_permissions = ("contacts", "campaigns")
+    write_permission = "contacts"
+
+    def get_queryset(self):
+        can_receive = Q(contacts__opt_in=Contact.OptIn.OPTED_IN, contacts__status=Contact.Status.ACTIVE)
+        return super().get_queryset().annotate(contact_count=Count("contacts"), reachable_count=Count("contacts", filter=can_receive)).order_by("name")
+
+    def fresh(self, pk):
+        return self.get_serializer(self.get_queryset().get(pk=pk)).data
+
+    def retrieve(self, request, *args, **kwargs):
+        group = self.get_object()
+        return Response({**self.fresh(group.pk), "contactIds": [str(pk) for pk in group.contacts.values_list("pk", flat=True)]})
+
+    def create(self, request, *args, **kwargs):
+        s = self.get_serializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        s.save(workspace=self.workspace)
+        broadcast(self.workspace.pk, "groups")
+        return Response(self.fresh(s.instance.pk), status=201)
+
+    def update(self, request, *args, **kwargs):
+        s = self.get_serializer(self.get_object(), data=request.data, partial=True)
+        s.is_valid(raise_exception=True)
+        s.save()
+        broadcast(self.workspace.pk, "groups", "contacts")
+        return Response(self.fresh(s.instance.pk))
+
+    def perform_destroy(self, instance):
+        from whatsapp.models import Campaign
+
+        waiting = Campaign.objects.filter(
+            workspace=self.workspace, status__in=["scheduled", "paused", "running"], started_at=None, audience__groups__contains=[str(instance.pk)]
+        ).first()
+        if waiting:
+            raise Conflict(f"The campaign {waiting.name} is waiting to send to this group. Cancel it first.")
+        instance.delete()
+        broadcast(self.workspace.pk, "groups", "contacts")
 
 
 class ConversationViewSet(WorkspaceMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.UpdateModelMixin, viewsets.GenericViewSet):

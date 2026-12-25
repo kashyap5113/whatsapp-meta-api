@@ -6,6 +6,7 @@ from django.db.models import Count, F, Q
 from django.db.models.functions import TruncDate
 from rest_framework.exceptions import ValidationError
 
+from automations.models import Automation
 from crm.models import Contact, Message
 
 from .models import Campaign, Template
@@ -78,11 +79,21 @@ def overview(workspace) -> dict:
     contacts = Contact.objects.filter(workspace=workspace)
     start, _ = bounds(today - timedelta(days=30), today, zone(workspace))
     active = Campaign.objects.filter(workspace=workspace, status__in=["running", "scheduled"])
-    now = report(workspace, today - timedelta(days=29), today)
+    first = today - timedelta(days=29)
+    now = report(workspace, first, today)
+    tz = zone(workspace)
+    a, b = bounds(first, today, tz)
+    incoming = Message.objects.filter(workspace=workspace, direction="in", created_at__gte=a, created_at__lt=b)
+    received = {r["day"].isoformat(): r["n"] for r in incoming.annotate(day=TruncDate("created_at", tzinfo=tz)).values("day").annotate(n=Count("pk"))}
+    week, _ = bounds(today - timedelta(days=6), today, tz)
+    campaigns = Campaign.objects.filter(workspace=workspace)
     return {
-        "contacts": {"now": contacts.count(), "before": contacts.filter(created_at__lt=start).count()},
+        "contacts": {"now": contacts.count(), "before": contacts.filter(created_at__lt=start).count(), "week": contacts.filter(created_at__gte=week).count()},
         "totals": now["totals"],
         "previous": totals(workspace, today - timedelta(days=59), today - timedelta(days=30)),
-        "daily": now["daily"],
+        "daily": [{**d, "received": received.get(d["date"], 0)} for d in now["daily"]],
+        "growth": now["growth"],
+        "campaigns": campaigns.count(),
+        "bots": Automation.objects.filter(workspace=workspace, active=True).count(),
         "active": {"running": active.filter(status="running").count(), "scheduled": active.filter(status="scheduled").count()},
     }

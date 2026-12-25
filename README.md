@@ -1,4 +1,4 @@
-# Relay
+# SkyERP
 
 WhatsApp Business management: inbox, contacts, templates, campaigns, automations and analytics, on Meta's WhatsApp Cloud API.
 
@@ -26,9 +26,19 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000 and sign in with `maya@example.com` / `relay-demo-2026`. This account exists only in the local demo. API docs: http://localhost:8000/api/docs
+Open http://localhost:3000 and sign in with `maya@example.com` / `relay-demo-2026`. This account exists only in the local demo. To choose your own, set `DEMO_USERNAME` and `DEMO_PASSWORD` in `backend/.env` before the first start. API docs: http://localhost:8000/api/docs
 
-Locally, background tasks run inside the request instead of through RabbitMQ and Celery. To use Meta or Razorpay locally, copy `backend/.env.example` to `backend/.env`, set `DEBUG=1`, delete the lines under "Data services", and fill in the keys. Meta can only reach your webhook through a public HTTPS address, such as a tunnel.
+To open it from another device on the same network, use this computer's address, which the backend prints when it starts, such as `http://192.168.0.10:3000`. Restart both if the address changes.
+
+Locally, background tasks run inside the request instead of through RabbitMQ and Celery. To use Meta or Razorpay locally, copy `backend/.env.example` to `backend/.env`, set `DEBUG=1`, delete the lines under "Data services", and fill in the keys.
+
+Replies, "delivered" and "read" come from Meta through a webhook, which cannot reach `localhost`. To receive them locally, install [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) and start the backend with:
+
+```bash
+.venv/Scripts/python dev.py --webhooks
+```
+
+This opens a temporary public address for the webhook only and sets it on your Meta app, which needs `META_APP_ID`, `META_APP_SECRET`, `META_GRAPH_VERSION` and `META_WEBHOOK_VERIFY_TOKEN`. It does not replace a permanent address that is already set there. Events sent while the backend is stopped may be lost.
 
 ## Tests
 
@@ -60,10 +70,15 @@ docker compose exec -T postgres pg_dump -U relay -Fc relay > relay-$(date +%F).d
 
 ### Meta
 
-1. Create a Business app with the WhatsApp and Facebook Login for Business products. Onboarding other businesses needs Meta's Tech Provider approval and app review for `whatsapp_business_management` and `whatsapp_business_messaging`.
-2. Create an Embedded Signup configuration. Put its ID in `META_CONFIG_ID`, and add your domain to the app's allowed domains.
-3. Set the webhook URL to `https://your-domain/api/webhooks/whatsapp`, with the same text as `META_WEBHOOK_VERIFY_TOKEN`. Subscribe to `messages`, `message_template_status_update` and `phone_number_quality_update`.
-4. Fill in the `META_` values and restart. **Connect WhatsApp Account** then works.
+To connect your own business number:
+
+1. Create an app at https://developers.facebook.com/apps with the use case **Connect with customers through WhatsApp**. Note the WhatsApp Business account ID and the Phone Number ID from **API Setup**.
+2. Put the app ID, app secret and Graph API version in the `META_` values, choose any long text for `META_WEBHOOK_VERIFY_TOKEN`, and restart.
+3. In Meta's Business Settings, create a system user, assign it the app and the WhatsApp account, and generate a token with `business_management`, `whatsapp_business_management` and `whatsapp_business_messaging`.
+4. In the app, open WhatsApp Accounts, choose **Connect WhatsApp Account**, and enter the two IDs and the token.
+5. In the Meta app's WhatsApp configuration, set the webhook URL to `https://your-domain/api/webhooks/whatsapp`, with the same verify token. Subscribe to `messages`, `message_template_status_update` and `phone_number_quality_update`. Without this, replies and delivery status do not arrive.
+
+To let other businesses sign in with Meta instead (Embedded Signup), you also need Meta's Tech Provider approval and app review for the two WhatsApp permissions. Create an Embedded Signup configuration, put its ID in `META_CONFIG_ID`, and add your domain to the app's allowed domains.
 
 ### Razorpay
 

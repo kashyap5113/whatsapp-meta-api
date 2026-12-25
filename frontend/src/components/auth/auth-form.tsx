@@ -17,6 +17,7 @@ const FIELDS = {
   name: { label: 'Your name', type: 'text', auto: 'name', rule: z.string().trim().min(1, 'Enter your name') },
   businessName: { label: 'Business name', type: 'text', auto: 'organization', rule: z.string().trim().min(1, 'Enter your business name') },
   email: { label: 'Email', type: 'email', auto: 'username', rule: z.email('Enter a valid email') },
+  login: { label: 'Email or username', type: 'text', auto: 'username', rule: z.string().trim().min(1, 'Enter your email or username') },
   password: { label: 'Password', type: 'password', auto: 'current-password', rule: z.string().min(1, 'Enter your password') },
   newPassword: { label: 'New password', type: 'password', auto: 'new-password', rule: z.string().min(10, 'Use at least 10 characters') },
 } as const

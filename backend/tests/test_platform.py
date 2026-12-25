@@ -58,7 +58,10 @@ def test_analytics_add_up(api, ws, conversation, template):
     assert sum(d["sent"] for d in r["daily"]) == 5 and len(r["daily"]) == 8
     assert r["templates"][0]["name"] == "hello" and r["growth"][-1]["contacts"] == 1
     assert api.get("/api/v1/analytics?from=x&to=y").status_code == 400
-    assert api.get("/api/v1/overview").json()["totals"]["sent"] == 5
+    Message.objects.create(workspace=ws, conversation=conversation, direction="in", type="text", text="ok")
+    o = api.get("/api/v1/overview").json()
+    assert o["totals"]["sent"] == 5 and sum(d["sent"] for d in o["daily"]) == 5 and sum(d["received"] for d in o["daily"]) == 1
+    assert (o["contacts"]["week"], o["campaigns"], o["bots"]) == (1, 0, 0)
 
 
 def test_demo_data(login):

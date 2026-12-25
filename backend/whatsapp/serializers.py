@@ -7,7 +7,7 @@ from core.api import CamelModelSerializer, ScopedPK
 from core.serializers import TIMEZONES
 from crm.models import MediaFile
 
-from .models import ApiLog, Campaign, Template, WebhookEvent, WhatsAppAccount
+from .models import ApiLog, Campaign, CampaignRecipient, Template, WebhookEvent, WhatsAppAccount
 
 
 class AccountSerializer(CamelModelSerializer):
@@ -70,19 +70,22 @@ def check_ready(t: Template) -> None:
 
 
 class AudienceSerializer(serializers.Serializer):
-    type = serializers.ChoiceField(choices=["all", "tags", "filter", "contacts"])
+    type = serializers.ChoiceField(choices=["all", "tags", "filter", "contacts", "groups"])
     tags = serializers.ListField(child=serializers.CharField(max_length=40), required=False)
     ids = serializers.ListField(child=serializers.UUIDField(), required=False, max_length=100_000)
+    picked = serializers.BooleanField(required=False)  # chosen by hand, not from a file
+    groups = serializers.ListField(child=serializers.UUIDField(), required=False, max_length=200)
     activeWithin = serializers.IntegerField(min_value=1, max_value=3650, required=False, allow_null=True)
     addedWithin = serializers.IntegerField(min_value=1, max_value=3650, required=False, allow_null=True)
 
     def validate(self, a):
-        need = {"tags": "tags", "contacts": "ids"}.get(a["type"])
+        need = {"tags": "tags", "contacts": "ids", "groups": "groups"}.get(a["type"])
         if need and not a.get(need):
             raise serializers.ValidationError({need: "Choose who gets this campaign."})
         out = dict(a)
-        if "ids" in out:
-            out["ids"] = [str(i) for i in out["ids"]]
+        for key in ("ids", "groups"):
+            if key in out:
+                out[key] = [str(i) for i in out[key]]
         return out
 
 
@@ -148,6 +151,20 @@ class CampaignSerializer(CamelModelSerializer):
         return data
 
 
+class CampaignRecipientSerializer(CamelModelSerializer):
+    name = serializers.CharField(source="contact.name")
+    phone = serializers.CharField(source="contact.phone")
+    status = serializers.CharField(source="result")
+    error = serializers.CharField(source="message_error")
+    status_at = serializers.DateTimeField(source="message_status_at", allow_null=True)
+    conversation = serializers.UUIDField(source="chat", allow_null=True)
+    replied = serializers.BooleanField()
+
+    class Meta:
+        model = CampaignRecipient
+        fields = ["id", "name", "phone", "status", "error", "status_at", "conversation", "replied"]
+
+
 class RescheduleSerializer(CampaignSerializer):
     class Meta(CampaignSerializer.Meta):
         fields = ["scheduled_at", "timezone"]
@@ -174,6 +191,13 @@ class SignupSerializer(serializers.Serializer):
     code = serializers.CharField(max_length=2000)
     wabaId = serializers.RegexField(r"^\d{1,40}$")
     phoneNumberId = serializers.RegexField(r"^\d{1,40}$")
+
+
+class TokenConnectSerializer(serializers.Serializer):
+    wabaId = serializers.RegexField(r"^\d{1,40}$", error_messages={"invalid": "Use only digits."})
+    phoneNumberId = serializers.RegexField(r"^\d{1,40}$", error_messages={"invalid": "Use only digits. This is the ID, not the phone number."})
+    token = serializers.CharField(max_length=2000)
+    pin = serializers.RegexField(r"^\d{6}$", required=False, allow_blank=True, error_messages={"invalid": "Enter 6 digits."})
 
 
 class ExternalMessageSerializer(serializers.Serializer):

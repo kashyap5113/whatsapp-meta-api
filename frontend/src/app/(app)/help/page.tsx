@@ -6,7 +6,7 @@ import { EmptyState, PageHeader } from '@/components/shared/page'
 import { Card, CardHeader } from '@/components/ui/card'
 
 const FAQ: Array<[string, string]> = [
-  ['How do I connect my WhatsApp number?', 'Open WhatsApp Accounts and choose Connect WhatsApp Account. You sign in with Meta and pick the number to use.'],
+  ['How do I connect my WhatsApp number?', 'Open WhatsApp Accounts and choose Connect WhatsApp Account. Enter the account ID, Phone Number ID and access token from your Meta app.'],
   ['Why can I only send a template?', 'WhatsApp allows free-form replies for 24 hours after a customer’s last message. After that, start again with an approved template.'],
   ['Why was my template rejected?', 'Open the template to see the reason from Meta. Edit the text, then submit it again.'],
   ['Why are some contacts left out of my campaign?', 'Campaigns only go to contacts who opted in and are not blocked. You can record consent on the contact.'],

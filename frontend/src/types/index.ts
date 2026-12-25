@@ -43,7 +43,8 @@ export type Audience =
   | { type: 'all' }
   | { type: 'tags'; tags: string[] }
   | { type: 'filter'; activeWithin: number | null; addedWithin: number | null }
-  | { type: 'contacts'; ids?: string[] }
+  | { type: 'contacts'; ids?: string[]; picked?: boolean }
+  | { type: 'groups'; groups: string[] }
 
 export interface Campaign {
   id: string
@@ -62,6 +63,32 @@ export interface Campaign {
   createdAt: string
   startedAt: string | null
   finishedAt: string | null
+}
+
+/** One campaign, with what happened to its recipients. */
+export interface CampaignDetail extends Campaign { results: { replied: number; waiting: number; skipped: number } }
+export interface CampaignRecipient {
+  id: string
+  name: string
+  phone: string
+  status: 'waiting' | 'skipped' | 'sent' | 'delivered' | 'read' | 'failed'
+  error: string
+  statusAt: string | null
+  /** The chat it was sent in. */
+  conversation: string | null
+  replied: boolean
+}
+
+export interface Group {
+  id: string
+  name: string
+  description: string
+  contactCount: number
+  /** Members who opted in and are not blocked. */
+  reachableCount: number
+  createdAt: string
+  /** Only on a single group. */
+  contactIds?: string[]
 }
 
 export interface MediaItem {
@@ -182,10 +209,13 @@ export interface Report {
   growth: Array<{ date: string; contacts: number }>
 }
 export interface OverviewData {
-  contacts: { now: number; before: number }
+  contacts: { now: number; before: number; week: number }
   totals: DeliveryStats
   previous: DeliveryStats
-  daily: Daily[]
+  daily: Array<Daily & { received: number }>
+  growth: Array<{ date: string; contacts: number }>
+  campaigns: number
+  bots: number
   active: { running: number; scheduled: number }
 }
 export interface Plan { id: string; name: string; description: string; amount: number; currency: string; period: string; interval: number }

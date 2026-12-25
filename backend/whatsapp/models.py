@@ -100,7 +100,8 @@ class Campaign(WorkspaceModel):
     description = models.CharField(max_length=300, blank=True)
     template = models.ForeignKey(Template, on_delete=models.PROTECT, related_name="campaigns")
     media = models.ForeignKey("crm.MediaFile", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
-    # {"type": "all"} | {"type": "tags", "tags": []} | {"type": "filter", "activeWithin", "addedWithin"} | {"type": "contacts", "ids": []}
+    # {"type": "all"} | {"type": "tags", "tags": []} | {"type": "filter", "activeWithin", "addedWithin"} | {"type": "contacts", "ids": [], "picked": bool}
+    # | {"type": "groups", "groups": []}
     audience = models.JSONField()
     variables = models.JSONField(default=list, blank=True)
     status = models.CharField(max_length=10, choices=Status.choices)

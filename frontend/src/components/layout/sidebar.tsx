@@ -20,22 +20,22 @@ export function SidebarNav({ collapsed = false, onNavigate, id = 'side' }: { col
   return (
     <>
       <div className={cn('flex h-14 shrink-0 items-center gap-2.5 px-4', collapsed && 'justify-center px-0')}>
-        <Logo />{!collapsed && <span className="text-[15px] font-medium tracking-[-0.01em]">Relay</span>}
+        <Logo />{!collapsed && <span className="text-[15px] font-medium tracking-[-0.01em]">SkyERP</span>}
       </div>
       <nav aria-label="Main" className="flex-1 overflow-y-auto px-2.5 pb-4">
         {NAV.map(({ group, items }) => {
           const shown = items.filter((i) => !i.need || can(i.need))
           return shown.length > 0 && (
             <div key={group} className="mt-4 first:mt-1">
-              {collapsed ? <div className="mx-2 mb-2 h-px bg-border" /> : <p className="mb-1 px-2.5 text-xs text-muted-foreground">{group}</p>}
+              {collapsed ? <div className="mx-2 mb-2 h-px bg-border" /> : <p className="mb-1.5 px-2.5 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{group}</p>}
               {shown.map(({ to, label, icon: Icon }) => {
                 const active = isActive(to, path)
                 return (
                   <Tooltip key={to} label={label} side="right" disabled={!collapsed}>
                     <Link href={to} onClick={onNavigate} aria-label={collapsed ? label : undefined} aria-current={active ? 'page' : undefined}
-                      className={cn('relative mb-0.5 flex h-8.5 items-center gap-2.5 rounded-md px-2.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground', active ? 'font-medium text-foreground' : 'hover:bg-muted', collapsed && 'justify-center px-0')}>
-                      {active && <motion.span layoutId={`${id}-active`} className="absolute inset-0 rounded-md bg-muted" />}
-                      <Icon className={cn('relative size-4 shrink-0', active ? 'text-foreground' : 'text-subtle')} strokeWidth={1.75} />
+                      className={cn('relative mb-0.5 flex h-9.5 items-center gap-2.5 rounded-lg px-2 text-[13px] text-muted-foreground transition-colors hover:text-foreground', active ? 'font-medium text-white hover:text-white' : 'hover:bg-muted', collapsed && 'justify-center px-0')}>
+                      {active && <motion.span layoutId={`${id}-active`} className="absolute inset-0 rounded-lg bg-linear-to-r from-[#0f7a3d] to-[#0c6b5f] shadow-sm" />}
+                      <span className={cn('relative flex size-6.5 shrink-0 items-center justify-center rounded-md', active ? 'bg-white/15 text-white' : 'bg-muted text-subtle')}><Icon className="size-3.5" strokeWidth={2} /></span>
                       {!collapsed && <span className="relative truncate">{label}</span>}
                       {!collapsed && to === '/inbox' && unread > 0 && (
                         <span className="relative ml-auto rounded-full bg-brand px-1.5 text-[11px] leading-4.5 font-medium text-brand-foreground tabular-nums">{unread}<span className="sr-only"> unread</span></span>

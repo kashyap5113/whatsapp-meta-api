@@ -6,19 +6,22 @@ from datetime import UTC, datetime, timedelta
 from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Q
+from django.db.models import Case, CharField, Count, Exists, F, OuterRef, Q, Subquery, Value, When
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from core.errors import Conflict, NotConnected
 from core.realtime import broadcast
 from core.services import log_activity, notify
 from crm.media import KIND_BY_MIME, MAX_BYTES, media_kind
-from crm.models import Contact, Conversation, MediaFile, Message, normalize_phone
+from crm.models import Contact, Conversation, Group, MediaFile, Message, normalize_phone
 
 from .meta import MEDIA_HEADERS, MetaClient, MetaError, parse_template, template_payload
 from .models import Campaign, CampaignRecipient, Template, WebhookEvent, WhatsAppAccount
 
 WINDOW = timedelta(hours=24)
+# A message this soon after a campaign counts as a reply to it.
+REPLY_WINDOW = timedelta(days=7)
 # A late "sent" must not hide a failure, but "delivered" proves the message arrived.
 RANK = {"queued": 0, "sending": 1, "sent": 2, "failed": 2, "delivered": 3, "read": 4}
 
@@ -119,6 +122,10 @@ def audience_queryset(workspace, audience: dict):
     kind, now = audience["type"], timezone.now()
     if kind == "tags":
         return qs.filter(tags__overlap=audience["tags"])
+    if kind == "groups":
+        # A subquery, so someone in two groups still counts once.
+        members = Group.contacts.through.objects.filter(group__workspace=workspace, group_id__in=audience["groups"])
+        return qs.filter(pk__in=members.values("contact_id"))
     if kind == "contacts":
         return qs.filter(pk__in=audience["ids"])
     if kind == "filter":
@@ -222,6 +229,30 @@ def with_stats(qs):
         delivered=Count("messages", filter=Q(messages__status__in=["delivered", "read"])),
         read=Count("messages", filter=Q(messages__status="read")),
         failed=Count("messages", filter=Q(messages__status="failed")),
+    )
+
+
+def recipient_results(campaign):
+    """What happened to each person in a campaign. `result` is a message status, "waiting" or "skipped"."""
+    message = Message.objects.filter(campaign=campaign, conversation__contact=OuterRef("contact")).order_by("-created_at")
+    replies = Message.objects.filter(conversation=OuterRef("chat"), direction="in", created_at__gte=OuterRef("sent_at"), created_at__lt=OuterRef("sent_at") + REPLY_WINDOW)
+    return (
+        campaign.recipients.select_related("contact")
+        .annotate(
+            sent_at=Subquery(message.values("created_at")[:1]),
+            chat=Subquery(message.values("conversation")[:1]),
+            message_status=Subquery(message.values("status")[:1]),
+            message_status_at=Subquery(message.values("status_at")[:1]),
+            message_error=Coalesce(Subquery(message.values("error")[:1]), Value("")),
+        )
+        .annotate(
+            result=Case(
+                When(status="skipped", then=Value("skipped")),
+                When(Q(message_status=None) | Q(message_status__in=["queued", "sending"]), then=Value("waiting")),
+                default=F("message_status"), output_field=CharField(),
+            ),
+            replied=Exists(replies),
+        )
     )
 
 

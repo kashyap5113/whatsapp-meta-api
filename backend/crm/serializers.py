@@ -1,12 +1,13 @@
 from datetime import datetime
 
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
 from core.api import CamelModelSerializer, ScopedPK
 from core.models import User
 
-from .models import Contact, Conversation, MediaFile, Message, normalize_phone
+from .models import Contact, Conversation, Group, MediaFile, Message, normalize_phone
 
 
 class ContactSerializer(CamelModelSerializer):
@@ -34,6 +35,33 @@ class ContactSerializer(CamelModelSerializer):
         if "opt_in" in data and data["opt_in"] != getattr(self.instance, "opt_in", None):
             data["opt_in_at"] = timezone.now() if data["opt_in"] == Contact.OptIn.OPTED_IN else None
         return data
+
+
+class GroupSerializer(CamelModelSerializer):
+    """`contactIds` replaces the members. It is only returned for a single group."""
+
+    contact_ids = serializers.ListField(child=serializers.UUIDField(), required=False, write_only=True, max_length=100_000)
+    contact_count = serializers.IntegerField(read_only=True, default=0)
+    reachable_count = serializers.IntegerField(read_only=True, default=0)
+
+    class Meta:
+        model = Group
+        fields = ["id", "name", "description", "contact_ids", "contact_count", "reachable_count", "created_at"]
+
+    def validate_name(self, value):
+        taken = Group.objects.filter(workspace=self.context["request"].user.workspace, name__iexact=value)
+        if taken.exclude(pk=getattr(self.instance, "pk", None)).exists():
+            raise serializers.ValidationError("A group with this name already exists.")
+        return value
+
+    def save(self, **kwargs):
+        ids = self.validated_data.pop("contact_ids", None)
+        with transaction.atomic():
+            group = super().save(**kwargs)
+            if ids is not None:
+                # Ids from another workspace are ignored.
+                group.contacts.set(Contact.objects.filter(workspace=group.workspace, pk__in=ids))
+        return group
 
 
 class MediaSerializer(CamelModelSerializer):
@@ -99,7 +127,8 @@ class SendSerializer(serializers.Serializer):
 
 
 class BulkSerializer(serializers.Serializer):
-    action = serializers.ChoiceField(choices=["tag", "delete"])
+    action = serializers.ChoiceField(choices=["tag", "group", "delete"])
+    group = serializers.UUIDField(required=False)
     ids = serializers.ListField(child=serializers.UUIDField(), required=False)
     all = serializers.BooleanField(default=False)
     tags = serializers.ListField(child=serializers.CharField(max_length=40), required=False, default=list)
@@ -109,4 +138,6 @@ class BulkSerializer(serializers.Serializer):
             raise serializers.ValidationError({"ids": "Choose contacts first."})
         if data["action"] == "tag" and not data["tags"]:
             raise serializers.ValidationError({"tags": "Enter a tag."})
+        if data["action"] == "group" and not data.get("group"):
+            raise serializers.ValidationError({"group": "Choose a group."})
         return data

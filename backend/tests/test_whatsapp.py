@@ -11,7 +11,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from core.models import ApiKey, Notification
-from crm.models import Contact, Conversation, MediaFile, Message
+from crm.models import Contact, Conversation, Group, MediaFile, Message
 from whatsapp import tasks
 from whatsapp.meta import MetaClient, MetaError, parse_template, template_components
 from whatsapp.models import ApiLog, Campaign, Template, WebhookEvent, WhatsAppAccount
@@ -246,6 +246,7 @@ def test_campaign_only_reaches_people_who_agreed(api, account, template, contact
         Contact.objects.create(workspace=ws, name=f"P{i}", phone=f"+1202555020{i}", opt_in=opt, status=state)
     preview = api.post("/api/v1/campaigns/audience", {"type": "all"}, format="json").json()
     assert (preview["recipients"], preview["excluded"]) == (2, 3)
+    assert [p["name"] for p in preview["people"]] == ["Jane Roe", "P3"] and preview["people"][1]["phone"] == "+12025550203"
     with commit():
         r = api.post("/api/v1/campaigns", body(template), format="json")
     assert r.status_code == 201, r.json()
@@ -393,3 +394,84 @@ def test_external_api(account, template, contact, ws, other, meta, commit, api):
     assert c.get("/api/v1/contacts").status_code in (401, 403), "keys only open the external API"
     assert APIClient(HTTP_AUTHORIZATION="Bearer rk_nope").post("/api/v1/external/messages", send, format="json").status_code == 401
     assert api.post("/api/v1/external/messages", send, format="json").status_code == 401
+
+
+# Connecting your own number with a token
+
+
+def connect(api, status="CONNECTED", **extra):
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{G}/100/phone_numbers").respond(200, json={"data": [{"id": "200", "display_phone_number": "+1 202", "verified_name": "Acme", "quality_rating": "GREEN"}]})
+        sub = mock.post(f"{G}/100/subscribed_apps").respond(200, json={"success": True})
+        reg = mock.post(f"{G}/200/register").respond(200, json={"success": True})
+        mock.get(f"{G}/200", params={"fields": "status"}).respond(200, json={"status": status})
+        mock.get(f"{G}/200", params={"fields": "messaging_limit_tier"}).respond(200, json={})
+        mock.get(f"{G}/100").respond(200, json={"name": "Acme Ltd"})
+        mock.get(f"{G}/100/message_templates").respond(200, json={"data": []})
+        return api.post("/api/v1/accounts/token", {"wabaId": "100", "phoneNumberId": "200", "token": "own-token", **extra}, format="json"), sub, reg
+
+
+def test_connect_with_own_token(api, ws):
+    r, sub, reg = connect(api)
+    assert r.status_code == 201 and "own-token" not in r.content.decode()
+    assert WhatsAppAccount.objects.get().token == "own-token"
+    assert sub.called and not reg.called, "a working number keeps its PIN"
+    assert connect(api)[0].status_code == 201 and WhatsAppAccount.objects.count() == 1
+
+
+def test_new_number_is_registered_with_the_given_pin(api):
+    _, _, reg = connect(api, status="PENDING", pin="123456")
+    assert json.loads(reg.calls.last.request.content)["pin"] == "123456"
+
+
+def test_bad_token_is_not_saved(api, login, ws):
+    with respx.mock:
+        respx.get(f"{G}/100/phone_numbers").respond(401, json={"error": {"message": "Invalid OAuth access token", "code": 190}})
+        r = api.post("/api/v1/accounts/token", {"wabaId": "100", "phoneNumberId": "200", "token": "bad"}, format="json")
+    assert r.status_code == 502 and "Invalid OAuth" in r.json()["message"] and not WhatsAppAccount.objects.exists()
+    assert connect(api, phoneNumberId="999")[0].status_code == 400
+    assert connect(login(ws, "Viewer"))[0].status_code == 403
+
+
+def test_campaign_to_groups_and_results(api, account, template, contact, ws, other, meta, commit):
+    second = Contact.objects.create(workspace=ws, name="Al", phone="+12025550101", opt_in="opted_in")
+    Contact.objects.create(workspace=ws, name="Not in it", phone="+12025550102", opt_in="opted_in")
+    a, b = Group.objects.create(workspace=ws, name="A"), Group.objects.create(workspace=ws, name="B")
+    a.contacts.set([contact, second])
+    b.contacts.set([contact])
+    foreign = Group.objects.create(workspace=other, name="F")
+    foreign.contacts.set([contact])
+    audience = {"type": "groups", "groups": [str(a.pk), str(b.pk)]}
+    count = lambda v: api.post("/api/v1/campaigns/audience", v, format="json").json()["recipients"]  # noqa: E731
+    assert count(audience) == 2 and count({"type": "groups", "groups": [str(foreign.pk)]}) == 0
+    assert count({"type": "contacts", "ids": [str(second.pk)], "picked": True}) == 1
+    assert api.post("/api/v1/campaigns/audience", {"type": "groups", "groups": []}, format="json").status_code == 400
+
+    # A group cannot disappear under a campaign that still needs it.
+    later = (timezone.now() + timedelta(days=1)).isoformat()
+    waiting = api.post("/api/v1/campaigns", body(template, audience=audience, scheduledAt=later), format="json").json()
+    assert waiting["audience"]["groups"] == audience["groups"]
+    assert api.delete(f"/api/v1/groups/{b.pk}").status_code == 409
+    api.post(f"/api/v1/campaigns/{waiting['id']}/cancel")
+    assert api.delete(f"/api/v1/groups/{b.pk}").status_code == 204
+
+    with commit():
+        pk = api.post("/api/v1/campaigns", body(template, audience={"type": "groups", "groups": [str(a.pk)]}), format="json").json()["id"]
+    read = Message.objects.get(campaign=pk, conversation__contact=contact)
+    failed = Message.objects.get(campaign=pk, conversation__contact=second)
+    with commit():
+        hook(status("read", id=read.wamid))
+        hook(status("failed", id=failed.wamid, errors=[{"title": "Undeliverable"}]))
+        hook(incoming("ok", at=timezone.now() + timedelta(seconds=5)))
+    url = f"/api/v1/campaigns/{pk}"
+    got = api.get(url).json()
+    assert got["stats"] == {"sent": 2, "delivered": 1, "read": 1, "failed": 1} and got["results"] == {"replied": 1, "waiting": 0, "skipped": 0}
+    rows = api.get(f"{url}/recipients").json()
+    assert [(r["name"], r["status"], r["replied"], r["error"]) for r in rows["results"]] == [("Al", "failed", False, "Undeliverable"), ("Jane Roe", "read", True, "")]
+    for query, n in [("status=read", 1), ("status=delivered", 1), ("status=sent", 0), ("status=replied", 1), ("status=failed", 1), ("q=al", 1), ("q=0100", 1)]:
+        assert api.get(f"{url}/recipients?{query}").json()["count"] == n, query
+
+
+def test_campaign_recipients_are_private(login, other, ws, template):
+    c = Campaign.objects.create(workspace=ws, name="C", template=template, audience={"type": "all"}, status="completed")
+    assert login(other).get(f"/api/v1/campaigns/{c.pk}/recipients").status_code == 404

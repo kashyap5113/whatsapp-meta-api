@@ -53,7 +53,7 @@ export function AccountsPanel() {
   return (
     <Loaded query={useAccounts()}>{(accounts) => accounts.length
       ? <div className="grid gap-4">{accounts.map((a) => <AccountCard key={a.id} account={a} />)}</div>
-      : <Card><EmptyState icon={Smartphone} title="No WhatsApp account connected" hint="Sign in with Meta to link your business number." action={<ConnectButton />} /></Card>}
+      : <Card><EmptyState icon={Smartphone} title="No WhatsApp account connected" hint="Link your business number from Meta." action={<ConnectButton />} /></Card>}
     </Loaded>
   )
 }

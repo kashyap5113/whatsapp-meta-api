@@ -14,7 +14,8 @@ const groupClass = '[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-
 export function GlobalSearch() {
   const [open, setOpen] = useState(false)
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); setOpen((o) => !o) } }
+    // Browser autofill sends key events without a key.
+    const onKey = (e: KeyboardEvent) => { if (e.key?.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); setOpen((o) => !o) } }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
@@ -61,7 +62,7 @@ function Results({ close }: { close: () => void }) {
       <Command.List className="max-h-80 overflow-y-auto p-1.5">
         <Command.Empty className="py-10 text-center text-[13px] text-muted-foreground">{found.isFetching || q !== slow ? 'Searching' : `No results for “${query}”`}</Command.Empty>
         {people.length > 0 && <Command.Group heading="Contacts" className={groupClass}>{people.map((c) => <Command.Item key={c.id} value={c.id} onSelect={() => go(`/contacts?q=${encodeURIComponent(c.phone)}`)} className={itemClass}><User />{c.name}<span className="ml-auto text-xs text-muted-foreground">{c.phone}</span></Command.Item>)}</Command.Group>}
-        {camps.length > 0 && <Command.Group heading="Campaigns" className={groupClass}>{camps.map((c) => <Command.Item key={c.id} value={c.id} onSelect={() => go(`/campaigns?q=${encodeURIComponent(c.name)}`)} className={itemClass}><Megaphone />{c.name}</Command.Item>)}</Command.Group>}
+        {camps.length > 0 && <Command.Group heading="Campaigns" className={groupClass}>{camps.map((c) => <Command.Item key={c.id} value={c.id} onSelect={() => go(`/campaigns/${c.id}`)} className={itemClass}><Megaphone />{c.name}</Command.Item>)}</Command.Group>}
         {temps.length > 0 && <Command.Group heading="Templates" className={groupClass}>{temps.map((t) => <Command.Item key={t.id} value={t.id} onSelect={() => go(`/templates?q=${encodeURIComponent(t.name)}`)} className={itemClass}><FileText />{t.name}</Command.Item>)}</Command.Group>}
         {pages.length > 0 && <Command.Group heading="Pages" className={groupClass}>{pages.map(({ to, label, icon: Icon }) => <Command.Item key={to} value={to} onSelect={() => go(to)} className={itemClass}><Icon />{label}</Command.Item>)}</Command.Group>}
       </Command.List>

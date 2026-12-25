@@ -1,46 +1,75 @@
 'use client'
-import { Check, CircleDashed, Plus } from 'lucide-react'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { Plus } from 'lucide-react'
 import { useState } from 'react'
+import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
+import { z } from 'zod'
+import { Field } from '@/components/shared/field'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog'
-import { useAction } from '@/hooks/use-action'
+import { Input } from '@/components/ui/input'
+import { showErrors, useAction } from '@/hooks/use-action'
 import { useCan, useMe } from '@/hooks/use-me'
+import { api } from '@/lib/api'
 import { connectAccount } from '@/lib/signup'
+import type { WhatsAppAccount } from '@/types'
 
-/** Opens Meta Embedded Signup, or explains what is missing. Never fakes a connection. */
+const digits = (message: string) => z.string().trim().regex(/^\d+$/, message)
+const schema = z.object({
+  wabaId: digits('Enter the account ID, digits only'),
+  phoneNumberId: digits('Enter the Phone Number ID, digits only'),
+  token: z.string().trim().min(1, 'Enter the access token'),
+  pin: z.string().trim().regex(/^(\d{6})?$/, 'Enter 6 digits'),
+})
+const EMPTY = { wabaId: '', phoneNumberId: '', token: '', pin: '' }
+const REFRESH = ['accounts', 'templates', 'api-logs']
+
+/** Connects your own number with a Meta access token, or through Meta sign-in when that is set up. Never fakes a connection. */
 export function ConnectButton({ label = 'Connect WhatsApp Account' }: { label?: string }) {
-  const [setup, setSetup] = useState(false)
+  const [open, setOpen] = useState(false)
   const { meta } = useMe()
   const allowed = useCan()('integrations')
   const { pending, run } = useAction()
-  const needs = [['META_APP_ID', 'Meta app ID', meta.appId], ['META_CONFIG_ID', 'Embedded Signup configuration ID', meta.configId], ['META_GRAPH_VERSION', 'Graph API version', meta.graphVersion]] as const
-  const connect = () => {
-    if (needs.some(([, , value]) => !value)) return setSetup(true)
-    void run(() => connectAccount(meta), { refresh: ['accounts', 'templates'], done: (a) => (a ? toast.success(`${a.displayName} connected`) : toast.message('Sign-up was closed before it finished')) })
+  const form = useForm<z.infer<typeof schema>>({ resolver: zodResolver(schema), defaultValues: EMPTY })
+  const { errors } = form.formState
+  const change = (next: boolean) => { setOpen(next); if (!next) form.reset(EMPTY) }
+  const done = (a: WhatsAppAccount | null) => {
+    if (!a) return void toast.message('Sign-up was closed before it finished')
+    toast.success(`${a.displayName} connected`)
+    change(false)
   }
+  const save = form.handleSubmit((values) => run(() => api.post<WhatsAppAccount>('accounts/token', values), { refresh: REFRESH, done, failed: (e) => showErrors(form, e) }))
   if (!allowed) return <p className="text-[13px] text-muted-foreground">Ask an admin to connect an account.</p>
   return (
     <>
-      <Button variant="brand" loading={pending} onClick={connect}>{!pending && <Plus />}{label}</Button>
-      <Dialog open={setup} onOpenChange={setSetup}>
+      <Button variant="brand" onClick={() => setOpen(true)}><Plus />{label}</Button>
+      <Dialog open={open} onOpenChange={change}>
         <DialogContent>
-          <DialogHeader title="Finish setup to connect" description="Meta Embedded Signup needs these values on the server. Add them to backend/.env and restart it." />
-          <DialogBody>
-            <ul className="divide-y rounded-lg border">
-              {needs.map(([key, name, value]) => (
-                <li key={key} className="flex items-center gap-3 px-3.5 py-2.5 text-[13px]">
-                  {value ? <Check className="size-4 text-success-foreground" aria-label="Set" /> : <CircleDashed className="size-4 text-subtle" aria-label="Missing" />}
-                  <span className="min-w-0"><span className="block">{name}</span><code className="text-xs text-muted-foreground">{key}</code></span>
-                </li>
-              ))}
-            </ul>
-            <p className="mt-3 text-[13px] text-muted-foreground">Set META_APP_SECRET and META_WEBHOOK_VERIFY_TOKEN too. Your Meta app must also meet Meta&apos;s Tech Provider requirements.</p>
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="outline" asChild><a href="https://developers.facebook.com/docs/whatsapp/embedded-signup" target="_blank" rel="noreferrer">Read Meta&apos;s guide</a></Button>
-            <Button onClick={() => setSetup(false)}>Done</Button>
-          </DialogFooter>
+          {meta.graphVersion ? (
+            <form onSubmit={save} noValidate className="contents">
+              <DialogHeader title="Connect WhatsApp Account" description="Copy these from your Meta app. The token is encrypted and never shown again." />
+              <DialogBody>
+                <div className="grid gap-4">
+                  <Field label="WhatsApp Business account ID" error={errors.wabaId?.message}><Input autoFocus inputMode="numeric" autoComplete="off" {...form.register('wabaId')} /></Field>
+                  <Field label="Phone Number ID" hint="The ID under the number, not the number itself" error={errors.phoneNumberId?.message}><Input inputMode="numeric" autoComplete="off" {...form.register('phoneNumberId')} /></Field>
+                  <Field label="Access token" error={errors.token?.message}><Input type="password" autoComplete="new-password" {...form.register('token')} /></Field>
+                  <Field label="Two-step PIN" optional hint="Only if this number already has one" error={errors.pin?.message}><Input inputMode="numeric" autoComplete="off" maxLength={6} {...form.register('pin')} /></Field>
+                </div>
+              </DialogBody>
+              <DialogFooter>
+                {meta.appId && meta.configId
+                  ? <Button type="button" variant="outline" disabled={pending} onClick={() => void run(() => connectAccount(meta), { refresh: REFRESH, done })}>Sign in with Meta instead</Button>
+                  : <Button type="button" variant="outline" onClick={() => change(false)}>Cancel</Button>}
+                <Button type="submit" loading={pending}>Connect</Button>
+              </DialogFooter>
+            </form>
+          ) : (
+            <>
+              <DialogHeader title="Set the Graph API version first" description="Set META_GRAPH_VERSION in backend/.env, for example v27.0, then restart the backend." />
+              <DialogFooter><Button onClick={() => change(false)}>Done</Button></DialogFooter>
+            </>
+          )}
         </DialogContent>
       </Dialog>
     </>

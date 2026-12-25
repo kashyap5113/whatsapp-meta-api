@@ -1,7 +1,7 @@
 [tool.ruff]
 line-length = 200
 target-version = "py312"
-exclude = ["*/migrations/*", ".venv"]
+exclude = ["*/migrations/*", ".venv", "venv"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "DJ"]

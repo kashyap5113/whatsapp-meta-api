@@ -30,6 +30,19 @@ export function TrendChart<K extends string>({ data, dataKey, label, color = 'ch
   return <EChart option={option} height={height} label={`${label} by day`} />
 }
 
+export const ACTIVITY_SERIES = [
+  { key: 'sent' as const, label: 'Sent', token: 'chart-read' },
+  { key: 'received' as const, label: 'Received', token: 'chart-delivered' },
+].map((s) => ({ ...s, color: `var(--${s.token})` }))
+
+export function ActivityChart({ data, height = 240 }: { data: Array<{ date: string; sent: number; received: number }>; height?: number }) {
+  const option = useCallback((c: Colors) => ({
+    ...frame(c, data.map((d) => d.date), 'line'),
+    series: ACTIVITY_SERIES.map((s) => ({ type: 'line', name: s.label, data: data.map((d) => d[s.key]), color: c(s.token), smooth: 0.25, smoothMonotone: 'x', showSymbol: false, symbol: 'circle', symbolSize: 9, lineStyle: { width: 2.5, cap: 'round' }, areaStyle: { opacity: 0.08 } })),
+  }), [data])
+  return <EChart option={option} height={height} label="Messages sent and received by day" />
+}
+
 export function DeliveryChart({ data, height = 260 }: { data: Daily[]; height?: number }) {
   const option = useCallback((c: Colors) => ({
     ...frame(c, data.map((d) => d.date), 'shadow'),

@@ -100,7 +100,7 @@ export function DataTable<T extends { id: string }>({ rows, columns, empty, onRo
                   return (
                     <th key={h.id} aria-sort={dir ? (dir === 'desc' ? 'descending' : 'ascending') : undefined} className={cn('px-3 py-2.5 font-medium whitespace-nowrap first:pl-5 last:pr-5', c.align === 'right' && 'text-right', c.className)}>
                       {c.sort ? (
-                        <button className="inline-flex items-center gap-1 hover:text-foreground" onClick={h.column.getToggleSortingHandler()}>
+                        <button type="button" className="inline-flex items-center gap-1 hover:text-foreground" onClick={h.column.getToggleSortingHandler()}>
                           <table.FlexRender header={h} />{dir === 'desc' ? <ArrowDown className="size-3" /> : dir ? <ArrowUp className="size-3" /> : null}
                         </button>
                       ) : c.header ? <table.FlexRender header={h} /> : <span className="sr-only">Actions</span>}

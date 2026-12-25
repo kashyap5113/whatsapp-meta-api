@@ -3,6 +3,13 @@ import { useAction } from '@/hooks/use-action'
 import { api } from '@/lib/api'
 import type { Campaign } from '@/types'
 
+export const can = {
+  pause: (c: Campaign) => ['running', 'scheduled'].includes(c.status),
+  resume: (c: Campaign) => c.status === 'paused',
+  cancel: (c: Campaign) => ['running', 'scheduled', 'paused'].includes(c.status),
+  remove: (c: Campaign) => ['completed', 'cancelled', 'failed'].includes(c.status),
+}
+
 type Target = Pick<Campaign, 'id' | 'name'>
 
 export function useCampaignActions(onDeleted?: () => void) {

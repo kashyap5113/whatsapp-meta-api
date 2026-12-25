@@ -99,6 +99,9 @@ class MetaClient:
     def phone_numbers(self, waba_id: str) -> list[dict]:
         return self.request("GET", f"{waba_id}/phone_numbers", params={"fields": "id,display_phone_number,verified_name,quality_rating"}).get("data", [])
 
+    def is_registered(self, phone_number_id: str) -> bool:
+        return self.request("GET", phone_number_id, params={"fields": "status"}).get("status") == "CONNECTED"
+
     def waba_name(self, waba_id: str) -> str:
         return self.request("GET", waba_id, params={"fields": "name"}).get("name", "")
 

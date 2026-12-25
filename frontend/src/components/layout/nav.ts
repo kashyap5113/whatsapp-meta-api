@@ -1,4 +1,4 @@
-import { CalendarClock, ChartNoAxesColumn, Code, FileText, Image, Inbox, LayoutGrid, LifeBuoy, Megaphone, Settings, Smartphone, Users, UsersRound, Workflow, type LucideIcon } from 'lucide-react'
+import { BookUser, CalendarClock, ChartNoAxesColumn, Code, FileText, Image, Inbox, LayoutGrid, LifeBuoy, Megaphone, Settings, Smartphone, Users, UsersRound, Workflow, type LucideIcon } from 'lucide-react'
 import type { Permission } from '@/types'
 
 export interface NavItem { to: string; label: string; icon: LucideIcon; need?: Permission }
@@ -7,6 +7,7 @@ export const NAV: Array<{ group: string; items: NavItem[] }> = [
     { to: '/', label: 'Overview', icon: LayoutGrid },
     { to: '/inbox', label: 'Inbox', icon: Inbox, need: 'inbox' },
     { to: '/contacts', label: 'Contacts', icon: Users, need: 'contacts' },
+    { to: '/groups', label: 'Groups', icon: BookUser, need: 'contacts' },
     { to: '/campaigns', label: 'Campaigns', icon: Megaphone, need: 'campaigns' },
     { to: '/templates', label: 'Templates', icon: FileText, need: 'templates' },
     { to: '/automations', label: 'Automations', icon: Workflow, need: 'automations' },

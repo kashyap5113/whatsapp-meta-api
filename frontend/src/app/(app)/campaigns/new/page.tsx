@@ -7,9 +7,11 @@ import { useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { AnimatePresence, motion } from 'motion/react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { z } from 'zod'
 import { audienceLabel } from '@/components/campaigns/audience'
+import { ContactPicker } from '@/components/contacts/contact-picker'
+import { RecipientList, type Recipient } from '@/components/campaigns/recipient-list'
 import { ImportDialog } from '@/components/contacts/import-dialog'
 import { SampleBadge, StatusBadge } from '@/components/shared/badges'
 import { confirm } from '@/components/shared/confirm'
@@ -28,18 +30,20 @@ import { fromZoned, timezoneOptions, zonedLabel } from '@/lib/timezone'
 import { useAction } from '@/hooks/use-action'
 import { useConnection, useDebounced, useMe } from '@/hooks/use-me'
 import { api } from '@/lib/api'
-import { useContactSummary, useMedia, useTemplates } from '@/lib/queries'
+import { useContactSummary, useGroups, useMedia, useTemplates } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 import type { Audience, Campaign } from '@/types'
 
 const schema = z.object({
   name: z.string().trim().min(1, 'Enter a name'),
   description: z.string(),
-  audience: z.enum(['all', 'tags', 'filter', 'csv']),
+  audience: z.enum(['all', 'groups', 'people', 'tags', 'filter', 'csv']),
   tags: z.array(z.string()),
   activeWithin: z.string(),
   addedWithin: z.string(),
   csvIds: z.array(z.string()),
+  groups: z.array(z.string()),
+  people: z.array(z.string()),
   templateId: z.string().min(1, 'Choose a template'),
   mediaId: z.string(),
   variables: z.array(z.object({ source: z.enum(['first_name', 'full_name', 'text']), value: z.string() })),
@@ -49,6 +53,8 @@ const schema = z.object({
   timezone: z.string(),
 }).superRefine((v, ctx) => {
   if (v.audience === 'tags' && !v.tags.length) ctx.addIssue({ code: 'custom', path: ['tags'], message: 'Choose at least one tag' })
+  if (v.audience === 'groups' && !v.groups.length) ctx.addIssue({ code: 'custom', path: ['groups'], message: 'Choose at least one group' })
+  if (v.audience === 'people' && !v.people.length) ctx.addIssue({ code: 'custom', path: ['people'], message: 'Choose at least one person' })
   if (v.audience === 'csv' && !v.csvIds.length) ctx.addIssue({ code: 'custom', path: ['csvIds'], message: 'Import a file' })
   v.variables.forEach((x, i) => { if (x.source === 'text' && !x.value.trim()) ctx.addIssue({ code: 'custom', path: ['variables', i, 'value'], message: 'Enter text' }) })
   if (v.when === 'later') {
@@ -60,14 +66,16 @@ type Values = z.infer<typeof schema>
 
 const STEPS: Array<{ title: string; fields: Array<keyof Values> }> = [
   { title: 'Details', fields: ['name'] },
-  { title: 'Audience', fields: ['tags', 'csvIds'] },
+  { title: 'Audience', fields: ['tags', 'csvIds', 'groups', 'people'] },
   { title: 'Template', fields: ['templateId', 'variables'] },
   { title: 'Schedule', fields: ['date'] },
   { title: 'Review', fields: [] },
 ]
 const WITHIN = [{ value: 'any', label: 'Any time' }, { value: '7', label: 'Last 7 days' }, { value: '30', label: 'Last 30 days' }, { value: '90', label: 'Last 90 days' }]
 const days = (v: string) => (v === 'any' ? null : Number(v))
-const toAudience = (v: Pick<Values, 'audience' | 'tags' | 'activeWithin' | 'addedWithin' | 'csvIds'>): Audience => {
+const toAudience = (v: Pick<Values, 'audience' | 'tags' | 'activeWithin' | 'addedWithin' | 'csvIds' | 'groups' | 'people'>): Audience => {
+  if (v.audience === 'groups') return { type: 'groups', groups: v.groups }
+  if (v.audience === 'people') return { type: 'contacts', ids: v.people, picked: true }
   if (v.audience === 'tags') return { type: 'tags', tags: v.tags }
   if (v.audience === 'filter') return { type: 'filter', activeWithin: days(v.activeWithin), addedWithin: days(v.addedWithin) }
   return v.audience === 'csv' ? { type: 'contacts', ids: v.csvIds } : { type: 'all' }
@@ -75,6 +83,7 @@ const toAudience = (v: Pick<Values, 'audience' | 'tags' | 'activeWithin' | 'adde
 
 export default function CampaignNew() {
   const router = useRouter()
+  const linkedGroup = useSearchParams().get('group')
   const list = useTemplates()
   const templates = list.data ?? []
   const media = useMedia().data ?? []
@@ -91,7 +100,7 @@ export default function CampaignNew() {
     resolver: zodResolver(schema),
     mode: 'onTouched',
     defaultValues: {
-      name: '', description: '', audience: 'all', tags: [], activeWithin: '30', addedWithin: 'any', csvIds: [], templateId: '', mediaId: '', variables: [],
+      name: '', description: '', audience: linkedGroup ? 'groups' : 'all', groups: linkedGroup ? [linkedGroup] : [], people: [], tags: [], activeWithin: '30', addedWithin: 'any', csvIds: [], templateId: '', mediaId: '', variables: [],
       when: 'now', date: format(addDays(new Date(), 1), 'yyyy-MM-dd'), time: '10:00', timezone: prefs.timezone,
     },
   })
@@ -99,11 +108,13 @@ export default function CampaignNew() {
   const v = useWatch({ control }) as Values
 
   const tags = useContactSummary().data?.tags ?? []
+  const groupList = useGroups()
+  const groups = groupList.data ?? []
   const audience = toAudience(v)
-  const chosen = audience.type === 'tags' ? audience.tags.length > 0 : audience.type === 'contacts' ? !!audience.ids?.length : true
+  const chosen = audience.type === 'groups' ? audience.groups.length > 0 : audience.type === 'tags' ? audience.tags.length > 0 : audience.type === 'contacts' ? !!audience.ids?.length : true
   // The server counts, using the same rules it applies when sending.
   const slow = useDebounced(JSON.stringify(audience), 150)
-  const reach = useQuery({ queryKey: ['contacts', 'audience', slow], queryFn: () => api.post<{ recipients: number; excluded: number; sampleName: string | null }>('campaigns/audience', JSON.parse(slow)), enabled: chosen })
+  const reach = useQuery({ queryKey: ['contacts', 'audience', slow], queryFn: () => api.post<{ recipients: number; excluded: number; sampleName: string | null; people: Recipient[] }>('campaigns/audience', JSON.parse(slow)), enabled: chosen })
   const counting = chosen && (reach.isFetching || slow !== JSON.stringify(audience))
   const recipients = chosen ? (reach.data?.recipients ?? 0) : 0
   const excluded = chosen ? (reach.data?.excluded ?? 0) : 0
@@ -145,7 +156,7 @@ export default function CampaignNew() {
     if (!ok) return
     await run(() => api.post<Campaign>('campaigns', {
       name: v.name.trim(), description: v.description, template: v.templateId, media: v.mediaId || null, audience, variables: v.variables, scheduledAt, timezone: v.timezone,
-    }), { refresh: ['campaigns', 'analytics', 'activity'], success: scheduledAt ? 'Campaign scheduled' : 'Campaign launched', done: () => router.push('/campaigns') })
+    }), { refresh: ['campaigns', 'analytics', 'activity'], success: scheduledAt ? 'Campaign scheduled' : 'Campaign launched', done: (c) => router.push(scheduledAt ? '/campaigns' : `/campaigns/${c.id}`) })
   }
 
   const saveRates = () => { if (JSON.stringify(rates) !== JSON.stringify(prefs.rates)) void run(() => api.patch('settings', { messages: { ...prefs, rates } }), { refresh: ['session'] }) }
@@ -176,10 +187,30 @@ export default function CampaignNew() {
               <div className="grid content-start gap-4">
                 <Controller control={control} name="audience" render={({ field }) => (
                   <RadioCards value={field.value} onValueChange={(x) => { field.onChange(x); form.clearErrors() }} className="sm:grid-cols-2" aria-label="Audience">
-                    <RadioCard value="all" title="All contacts" /><RadioCard value="tags" title="Selected tags" />
+                    <RadioCard value="all" title="All contacts" /><RadioCard value="groups" title="Groups" />
+                    <RadioCard value="people" title="Choose people" /><RadioCard value="tags" title="Selected tags" />
                     <RadioCard value="filter" title="Filtered contacts" /><RadioCard value="csv" title="Import a file" />
                   </RadioCards>
                 )} />
+                {v.audience === 'groups' && (
+                  <div>
+                    <Loaded query={groupList}>{() => groups.length ? (
+                      <div className="flex flex-wrap gap-2">
+                        {groups.map((g) => {
+                          const on = v.groups.includes(g.id)
+                          return <Button key={g.id} size="sm" variant={on ? 'default' : 'outline'} aria-pressed={on} onClick={() => setValue('groups', on ? v.groups.filter((x) => x !== g.id) : [...v.groups, g.id], { shouldValidate: true })}>{on && <Check />}{g.name}<span className="opacity-70">{num(g.contactCount)}</span></Button>
+                        })}
+                      </div>
+                    ) : <p className="text-[13px] text-muted-foreground">No groups yet. <Link href="/groups" className="underline underline-offset-2">Create a group</Link></p>}</Loaded>
+                    {errors.groups && <p role="alert" className="mt-2 text-xs text-danger-foreground">{errors.groups.message}</p>}
+                  </div>
+                )}
+                {v.audience === 'people' && (
+                  <div>
+                    <ContactPicker selected={v.people} onChange={(ids) => setValue('people', ids, { shouldValidate: true })} />
+                    {errors.people && <p role="alert" className="mt-2 text-xs text-danger-foreground">{errors.people.message}</p>}
+                  </div>
+                )}
                 {v.audience === 'tags' && (
                   <div>
                     <div className="flex flex-wrap gap-2">
@@ -210,6 +241,7 @@ export default function CampaignNew() {
                 {reach.error && chosen && <p role="alert" className="mt-2 text-xs text-danger-foreground">{reach.error.message}</p>}
                 {excluded > 0 && <p className="mt-2 text-[13px] text-muted-foreground">{num(excluded)} left out because they have not opted in or are blocked.</p>}
               </div>
+              {chosen && reach.data && recipients > 0 && <RecipientList people={reach.data.people} total={recipients} className={cn('transition-opacity md:col-span-2', counting && 'opacity-40')} />}
             </div>
           )}
           {step === 2 && <Loaded query={list}>{() => approved.length ? (
@@ -261,7 +293,7 @@ export default function CampaignNew() {
                 {!connected && scheduledAt && <Notice tone="warning" action={<Button variant="link" asChild className="text-current"><Link href="/accounts">Connect</Link></Button>}>No WhatsApp account is connected. Connect one before the send time, or the campaign will fail.</Notice>}
                 <dl className="divide-y">
                   <DetailRow label="Campaign">{v.name}</DetailRow>
-                  <DetailRow label="Audience">{audienceLabel(audience)}</DetailRow>
+                  <DetailRow label="Audience">{audienceLabel(audience, groups)}</DetailRow>
                   <DetailRow label="Total recipients"><span className="font-medium">{num(recipients)}</span></DetailRow>
                   <DetailRow label="Template"><span className="inline-flex items-center gap-2">{template.name}<StatusBadge status={template.status} />{template.source === 'sample' && <SampleBadge />}</span></DetailRow>
                   <DetailRow label="Send time">{scheduledAt ? `${zonedLabel(scheduledAt, v.timezone)} (${v.timezone})` : 'Immediately'}</DetailRow>
@@ -272,6 +304,7 @@ export default function CampaignNew() {
                   <DetailRow label="Estimated Meta charges"><span className="font-medium">{rate ? money(rate * recipients, prefs.currency) : 'Enter your rate'}</span></DetailRow>
                 </dl>
                 <p className="text-xs text-muted-foreground">Rates depend on the recipient's country. <a className="underline underline-offset-2" href="https://developers.facebook.com/docs/whatsapp/pricing" target="_blank" rel="noreferrer">See Meta's rates</a></p>
+                {reach.data && recipients > 0 && <RecipientList people={reach.data.people} total={recipients} />}
                 <label className="flex items-start gap-2.5 text-[13px]"><Checkbox className="mt-0.5" checked={agreed} onCheckedChange={(x) => setAgreed(x === true)} />I checked the message and the recipients</label>
               </div>
               <WhatsAppPreview template={template} values={previewValues} className="self-start" />

@@ -44,6 +44,17 @@ class Contact(WorkspaceModel):
         indexes = [GinIndex(fields=["tags"]), models.Index(fields=["workspace", "-created_at"])]
 
 
+class Group(WorkspaceModel):
+    """A saved list of contacts. Campaigns look up its members when they start."""
+
+    name = models.CharField(max_length=80)
+    description = models.CharField(max_length=300, blank=True)
+    contacts = models.ManyToManyField(Contact, blank=True, related_name="groups")
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["workspace", "name"], name="group_name_unique")]
+
+
 class MediaFile(WorkspaceModel):
     name = models.CharField(max_length=200)
     kind = models.CharField(max_length=10)  # image, video, audio, document

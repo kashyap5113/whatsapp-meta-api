@@ -110,11 +110,13 @@ class PermissionMatrixSerializer(serializers.Serializer):
 
 
 class LoginSerializer(serializers.Serializer):
-    email = serializers.EmailField()
+    login = serializers.CharField(max_length=254, help_text="Email or username")
     password = serializers.CharField(max_length=256, trim_whitespace=False)
 
 
-class RegisterSerializer(LoginSerializer):
+class RegisterSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    password = serializers.CharField(max_length=256, trim_whitespace=False)
     name = serializers.CharField(max_length=120)
     businessName = serializers.CharField(max_length=120)
 

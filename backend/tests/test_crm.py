@@ -71,3 +71,24 @@ def test_uploads_are_checked_and_served_safely(api):
     ok = up("x.pdf", b"%PDF-1.4 hi").json()
     r = api.get(ok["url"])
     assert "attachment" in r["Content-Disposition"] and r["X-Content-Type-Options"] == "nosniff"
+
+
+def test_groups(api, ws, other, contact, login):
+    blocked = Contact.objects.create(workspace=ws, name="Bo", phone="+12025550101", opt_in="opted_in", status="blocked")
+    foreign = Contact.objects.create(workspace=other, name="Far", phone="+12025550102", opt_in="opted_in")
+    r = api.post("/api/v1/groups", {"name": "VIPs", "contactIds": [str(contact.pk), str(blocked.pk), str(foreign.pk)]}, format="json")
+    assert r.status_code == 201, r.json()
+    url = f"/api/v1/groups/{r.json()['id']}"
+    assert (r.json()["contactCount"], r.json()["reachableCount"]) == (2, 1)
+    assert set(api.get(url).json()["contactIds"]) == {str(contact.pk), str(blocked.pk)}
+    assert "name" in api.post("/api/v1/groups", {"name": "vips"}, format="json").json()["fields"]
+    # Renaming keeps the members.
+    assert api.patch(url, {"name": "Best"}, format="json").json()["contactCount"] == 2
+    assert api.patch(url, {"contactIds": []}, format="json").json()["contactCount"] == 0
+    assert api.post("/api/v1/contacts/bulk?q=jane", {"action": "group", "group": r.json()["id"], "all": True}, format="json").json()["count"] == 1
+    assert [c["name"] for c in api.get(f"/api/v1/contacts?group={r.json()['id']}").json()["results"]] == ["Jane Roe"]
+    assert api.get("/api/v1/contacts?group=nonsense").status_code == 400
+    stranger = login(other)
+    assert stranger.get(url).status_code == 404 and stranger.get("/api/v1/groups").json() == []
+    assert stranger.post("/api/v1/contacts/bulk", {"action": "group", "group": r.json()["id"], "ids": [str(foreign.pk)]}, format="json").status_code == 404
+    assert api.delete(url).status_code == 204 and Contact.objects.filter(pk=contact.pk).exists()

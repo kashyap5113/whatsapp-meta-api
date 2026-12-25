@@ -16,18 +16,30 @@ PW = "correct-horse-battery"
 def test_login_needs_csrf_and_right_password(ws):
     User.objects.create_user("a@x.com", PW, name="A", workspace=ws)
     c = APIClient(enforce_csrf_checks=True)
-    assert c.post("/api/v1/auth/login", {"email": "a@x.com", "password": PW}, format="json").status_code == 403
+    assert c.post("/api/v1/auth/login", {"login": "a@x.com", "password": PW}, format="json").status_code == 403
     assert c.get("/api/v1/auth/session").json()["user"] is None
     head = {"HTTP_X_CSRFTOKEN": c.cookies["csrftoken"].value}
-    bad = c.post("/api/v1/auth/login", {"email": "a@x.com", "password": "nope"}, format="json", **head)
+    bad = c.post("/api/v1/auth/login", {"login": "a@x.com", "password": "nope"}, format="json", **head)
     assert bad.status_code == 400 and "password" in bad.json()["fields"]
-    ok = c.post("/api/v1/auth/login", {"email": "A@X.com", "password": PW}, format="json", **head)
+    ok = c.post("/api/v1/auth/login", {"login": "A@X.com", "password": PW}, format="json", **head)
     assert ok.status_code == 200 and ok.cookies["sessionid"]["httponly"]
     assert c.get("/api/v1/auth/session").json()["user"]["email"] == "a@x.com"
 
 
+def test_login_with_username(ws):
+    User.objects.create_user("a@x.com", PW, name="A", workspace=ws, username="ann")
+    User.objects.create_user("b@x.com", PW, name="B", workspace=ws)
+
+    def sign_in(name, password=PW):
+        return APIClient().post("/api/v1/auth/login", {"login": name, "password": password}, format="json")
+
+    assert sign_in("Ann").json()["user"]["email"] == "a@x.com"
+    assert sign_in("a@x.com").status_code == 200
+    assert [sign_in("ann", "nope").status_code, sign_in("nobody").status_code] == [400, 400]
+
+
 def test_login_is_rate_limited(ws):
-    codes = [APIClient().post("/api/v1/auth/login", {"email": "a@x.com", "password": "x"}, format="json").status_code for _ in range(12)]
+    codes = [APIClient().post("/api/v1/auth/login", {"login": "a@x.com", "password": "x"}, format="json").status_code for _ in range(12)]
     assert codes[-1] == 429
 
 

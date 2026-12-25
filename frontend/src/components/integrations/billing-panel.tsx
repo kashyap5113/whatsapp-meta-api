@@ -25,7 +25,7 @@ function Subscription({ billing: { configured, plans, subscription: s } }: { bil
     return api.post<{ subscriptionId: string; keyId: string }>('billing', { planId: p.id })
   }, {
     done: ({ subscriptionId, keyId }) => new window.Razorpay!({
-      key: keyId, subscription_id: subscriptionId, name: 'Relay', description: p.name, prefill: { name: user.name, email: user.email }, notes: { workspace: workspace.name },
+      key: keyId, subscription_id: subscriptionId, name: 'SkyERP', description: p.name, prefill: { name: user.name, email: user.email }, notes: { workspace: workspace.name },
       // The server checks Razorpay's signature. This callback alone proves nothing.
       handler: (res: unknown) => void run(() => api.post('billing/verify', res), { refresh: ['billing'], done: () => toast.success(`You are on ${p.name}`) }),
     }).open(),

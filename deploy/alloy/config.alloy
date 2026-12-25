@@ -1,4 +1,4 @@
-// Sends the logs of every Relay container to Loki.
+// Sends the logs of every SkyERP container to Loki.
 discovery.docker "relay" {
   host = "unix:///var/run/docker.sock"
   filter {

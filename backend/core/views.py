@@ -99,9 +99,9 @@ class LoginView(PublicAuthView):
     @extend_schema(request=LoginSerializer, responses=dict)
     def post(self, request):
         data = self.read(request, LoginSerializer)
-        user = authenticate(request, username=data["email"].lower(), password=data["password"])
+        user = authenticate(request, username=data["login"].lower(), password=data["password"])
         if not user:
-            raise ValidationError({"password": "The email or password is not right."})
+            raise ValidationError({"password": "The sign-in details are not right."})
         start_session(request._request, user)
         return Response(me(user))
 
@@ -128,7 +128,7 @@ class ForgotPasswordView(PublicAuthView):
     def post(self, request):
         user = User.objects.filter(email__iexact=self.read(request, EmailSerializer)["email"], is_active=True).first()
         if user:
-            send_password_link(user, "Reset your Relay password", "Choose a new password with this link:")
+            send_password_link(user, "Reset your SkyERP password", "Choose a new password with this link:")
         return Response(status=204)  # the same answer either way, so accounts cannot be guessed
 
 
@@ -225,7 +225,7 @@ class TeamViewSet(WorkspaceMixin, viewsets.ModelViewSet):
         self.send_invite(user)
 
     def send_invite(self, user):
-        send_password_link(user, f"Join {self.workspace.name} on Relay", f"{self.request.user.name} invited you. Set your password to join:")
+        send_password_link(user, f"Join {self.workspace.name} on SkyERP", f"{self.request.user.name} invited you. Set your password to join:")
 
     def perform_update(self, serializer):
         target, data = serializer.instance, serializer.validated_data

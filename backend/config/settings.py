@@ -148,7 +148,7 @@ REST_FRAMEWORK = {
     "COERCE_DECIMAL_TO_STRING": False,
 }
 SPECTACULAR_SETTINGS = {
-    "TITLE": "Relay API",
+    "TITLE": "SkyERP API",
     "DESCRIPTION": "WhatsApp management. Use the external endpoints with an API key from ERPNext, a POS or other software.",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
@@ -185,7 +185,7 @@ EMAIL_PORT = int(env("EMAIL_PORT", "587"))
 EMAIL_HOST_USER = env("EMAIL_HOST_USER")
 EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD")
 EMAIL_USE_TLS = flag("EMAIL_USE_TLS", True)
-DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "Relay <no-reply@localhost>")
+DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "SkyERP <no-reply@localhost>")
 
 META_APP_ID = env("META_APP_ID")
 META_APP_SECRET = env("META_APP_SECRET")

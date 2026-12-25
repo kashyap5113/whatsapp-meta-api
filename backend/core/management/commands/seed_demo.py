@@ -76,14 +76,15 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--email", required=True)
         parser.add_argument("--password", required=True)
+        parser.add_argument("--username")
 
     @transaction.atomic
-    def handle(self, *args, email, password, **options):
+    def handle(self, *args, email, password, username=None, **options):
         r, now = random.Random(11), timezone.now()
         settings = default_settings()
         settings["profile"] = {"category": "Retail", "email": "hello@example.com", "website": "https://example.com", "about": "Linen bedding, towels and throws."}
         ws = Workspace.objects.create(name="Casa Linen", is_demo=True, settings=settings)
-        owner = User.objects.create_user(email, password, name="Maya Collins", workspace=ws, role="Super Admin", team="Management")
+        owner = User.objects.create_user(email, password, username=username.lower() if username else None, name="SkyERP", workspace=ws, role="Super Admin", team="Management")
         staff = {}
         for name, role, team, active in [("Ben Archer", "Campaign Manager", "Marketing", True), ("Rina Desai", "Admin", "Trade sales", True), ("Jonas Berg", "Support Agent", "Support", True), ("Alice Moreau", "Viewer", "Management", False)]:
             # Demo colleagues have no password, so nobody can sign in as them.

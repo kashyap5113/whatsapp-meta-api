@@ -3,6 +3,7 @@ import secrets
 import uuid
 
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager
+from django.core.validators import RegexValidator
 from django.db import models
 from django.db.models.functions import Lower
 
@@ -79,14 +80,16 @@ class UserManager(BaseUserManager):
         user.save()
         return user
 
-    def get_by_natural_key(self, email):
-        return self.get(email__iexact=email)
+    def get_by_natural_key(self, login):
+        # Usernames cannot contain @, so the two never clash.
+        return self.get(email__iexact=login) if "@" in login else self.get(username=login.lower())
 
 
 class User(AbstractBaseUser):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="users")
     email = models.EmailField(unique=True)
+    username = models.CharField(max_length=40, unique=True, null=True, blank=True, validators=[RegexValidator(r"^[a-z0-9_.-]+\Z")])  # optional, lower case
     name = models.CharField(max_length=120)
     role = models.CharField(max_length=32, choices=Role.choices, default=Role.VIEWER)
     team = models.CharField(max_length=80, blank=True)

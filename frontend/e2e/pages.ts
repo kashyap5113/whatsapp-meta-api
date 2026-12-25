@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 
-export const ROUTES = ['/', '/inbox', '/contacts', '/campaigns', '/campaigns/new', '/templates', '/templates/new', '/automations', '/automations/new', '/scheduled', '/analytics', '/media', '/team', '/accounts', '/developers', '/settings', '/settings/messages', '/settings/billing', '/help']
+export const ROUTES = ['/', '/inbox', '/contacts', '/groups', '/campaigns', '/campaigns/new', '/templates', '/templates/new', '/automations', '/automations/new', '/scheduled', '/analytics', '/media', '/team', '/accounts', '/developers', '/settings', '/settings/messages', '/settings/billing', '/help']
 
 /** Opens a page and fails on console errors, failed requests or sideways scrolling. */
 export async function visit(page: Page, route: string) {

@@ -6,7 +6,7 @@ from datetime import date
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import ProtectedError
+from django.db.models import ProtectedError, Q
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbidden
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -19,7 +19,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from core.api import ReadOnlyWorkspaceViewSet, WorkspaceMixin, WorkspaceViewSet
+from core.api import Pagination, ReadOnlyWorkspaceViewSet, WorkspaceMixin, WorkspaceViewSet
 from core.auth import ApiKeyAuth
 from core.crypto import encrypt
 from core.errors import Conflict, UpstreamError
@@ -36,12 +36,14 @@ from .serializers import (
     AccountSerializer,
     ApiLogSerializer,
     AudienceSerializer,
+    CampaignRecipientSerializer,
     CampaignSerializer,
     ExternalContactSerializer,
     ExternalMessageSerializer,
     RescheduleSerializer,
     SignupSerializer,
     TemplateSerializer,
+    TokenConnectSerializer,
     WebhookSerializer,
     check_ready,
 )
@@ -65,20 +67,36 @@ class AccountViewSet(WorkspaceMixin, mixins.ListModelMixin, mixins.DestroyModelM
         """Finishes Meta Embedded Signup. The token is encrypted and never leaves the server."""
         s = SignupSerializer(data=request.data)
         s.is_valid(raise_exception=True)
-        waba_id, phone_id = s.validated_data["wabaId"], s.validated_data["phoneNumberId"]
+        d = s.validated_data
         try:
-            token = MetaClient.exchange_code(s.validated_data["code"])
+            token = MetaClient.exchange_code(d["code"])
+        except MetaError as e:
+            raise UpstreamError(str(e)) from e
+        return self.save_account(token, d["wabaId"], d["phoneNumberId"])
+
+    @extend_schema(request=TokenConnectSerializer, responses=AccountSerializer)
+    @action(detail=False, methods=["post"])
+    def token(self, request):
+        """Connects your own number with a system user token from Meta. The token is encrypted and never leaves the server."""
+        s = TokenConnectSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        d = s.validated_data
+        return self.save_account(d["token"], d["wabaId"], d["phoneNumberId"], d.get("pin"))
+
+    def save_account(self, token, waba_id, phone_id, pin=None):
+        try:
             client = MetaClient(token, self.workspace)
             # The ids come from the browser, so check that this token really controls them.
             number = next((n for n in client.phone_numbers(waba_id) if n["id"] == phone_id), None)
             if not number:
-                raise ValidationError({"phoneNumberId": "This number is not part of the account you signed in with."})
+                raise ValidationError({"phoneNumberId": "This number is not part of that WhatsApp Business account."})
             if WhatsAppAccount.objects.filter(phone_number_id=phone_id).exclude(workspace=self.workspace).exists():
                 raise Conflict("This number is already connected to another workspace.")
-            existing = WhatsAppAccount.objects.filter(phone_number_id=phone_id).first()
             client.subscribe(waba_id)
-            pin = f"{secrets.randbelow(10**6):06d}"
-            if not existing:
+            # Meta limits registrations, and a number that already works must keep its PIN.
+            registered = client.is_registered(phone_id)
+            if not registered:
+                pin = pin or f"{secrets.randbelow(10**6):06d}"
                 client.register(phone_id, pin)
             name, limit = client.waba_name(waba_id), client.messaging_limit(phone_id)
         except MetaError as e:
@@ -90,7 +108,7 @@ class AccountViewSet(WorkspaceMixin, mixins.ListModelMixin, mixins.DestroyModelM
                 defaults={
                     "waba_id": waba_id, "business_name": name or number.get("verified_name", ""), "display_name": number.get("verified_name", ""),
                     "phone": number.get("display_phone_number", ""), "quality": QUALITY.get(number.get("quality_rating"), ""),
-                    "messaging_limit": limit, "error": "", "token_encrypted": encrypt(token), "is_default": True, **({} if existing else {"pin_encrypted": encrypt(pin)}),
+                    "messaging_limit": limit, "error": "", "token_encrypted": encrypt(token), "is_default": True, **({} if registered else {"pin_encrypted": encrypt(pin)}),
                 },
             )
         log_activity(self.workspace, "account", f"{account.display_name} connected", "/accounts")
@@ -268,17 +286,40 @@ class CampaignViewSet(WorkspaceViewSet):
     def cancel(self, request, pk=None):
         return self.reply(self.move({"running", "scheduled", "paused"}, "cancelled"))
 
+    def retrieve(self, request, *args, **kwargs):
+        c = self.get_object()
+        people = services.recipient_results(c)
+        counts = {"replied": people.filter(replied=True).count(), **{k: people.filter(result=k).count() for k in ("waiting", "skipped")}}
+        return Response({**self.get_serializer(c).data, "results": counts})
+
+    @extend_schema(responses=CampaignRecipientSerializer(many=True))
+    @action(detail=True, read_permissions=("campaigns",))
+    def recipients(self, request, pk=None):
+        """What happened to each person. Filter with `status` (also `replied`) and `q`."""
+        p, qs = request.query_params, services.recipient_results(self.get_object())
+        if p.get("status") == "replied":
+            qs = qs.filter(replied=True)
+        elif p.get("status") == "delivered":
+            qs = qs.filter(result__in=["delivered", "read"])  # a message that was seen was also delivered
+        elif p.get("status"):
+            qs = qs.filter(result=p["status"])
+        if q := p.get("q", "").strip():
+            qs = qs.filter(Q(contact__name__icontains=q) | Q(contact__phone__contains=q.replace(" ", "")))
+        pages = Pagination()
+        rows = pages.paginate_queryset(qs.order_by("contact__name", "pk"), request, view=self)
+        return pages.get_paginated_response(CampaignRecipientSerializer(rows, many=True).data)
+
     @extend_schema(request=AudienceSerializer, responses=dict)
     @action(detail=False, methods=["post"])
     def audience(self, request):
-        """How many people an audience reaches."""
+        """How many people an audience reaches, and the first of them by name."""
         s = AudienceSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         qs = services.audience_queryset(self.workspace, s.validated_data)
         reach = services.reachable(qs)
         total, count = qs.count(), reach.count()
-        first = reach.order_by("name").first()
-        return Response({"recipients": count, "excluded": total - count, "sampleName": first.name if first else None})
+        people = list(reach.order_by("name", "phone").values("id", "name", "phone")[:100])
+        return Response({"recipients": count, "excluded": total - count, "sampleName": people[0]["name"] if people else None, "people": people})
 
 
 class OverviewView(APIView):

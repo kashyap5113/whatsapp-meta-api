@@ -1,8 +1,9 @@
 'use client'
-import { Ban, Download, Ellipsis, MessageSquare, Pencil, Plus, Tag as TagIcon, Trash2, Upload, Users, X } from 'lucide-react'
+import { Ban, BookUser, Download, Ellipsis, MessageSquare, Pencil, Plus, Tag as TagIcon, Trash2, Upload, Users, X } from 'lucide-react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useState } from 'react'
 import { ContactDialog, parseTags } from '@/components/contacts/contact-dialog'
+import { NameGroupDialog } from '@/components/contacts/group-dialog'
 import { ImportDialog } from '@/components/contacts/import-dialog'
 import { OPT_IN_LABEL, OptInBadge, StatusBadge, Tag } from '@/components/shared/badges'
 import { confirm } from '@/components/shared/confirm'
@@ -20,12 +21,12 @@ import { useCan, useDebounced } from '@/hooks/use-me'
 import { api, query as toQuery } from '@/lib/api'
 import { downloadUrl } from '@/lib/csv'
 import { ago, num } from '@/lib/format'
-import { useContacts, useContactSummary } from '@/lib/queries'
+import { useContacts, useContactSummary, useGroups } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 import type { Contact, Conversation, OptIn } from '@/types'
 
 const SIZE = 12
-const NONE = { tag: 'all', optIn: 'all', status: 'all' }
+const NONE = { tag: 'all', group: 'all', optIn: 'all', status: 'all' }
 
 export default function Contacts() {
   const router = useRouter()
@@ -42,6 +43,7 @@ export default function Contacts() {
   const [importing, setImporting] = useState(false)
   const [newTag, setNewTag] = useState('')
   const [tagging, setTagging] = useState(false)
+  const [grouping, setGrouping] = useState(false)
   const { pending, run } = useAction()
   // Search results link here with ?q=, also while this page is already open.
   if (linked !== seen) { setSeen(linked); if (linked) { setQ(linked); setPage(0) } }
@@ -52,12 +54,13 @@ export default function Contacts() {
   const summary = useContactSummary().data
   const count = list.data?.count ?? 0
   const tags = summary?.tags ?? []
+  const groups = useGroups().data ?? []
   const picked = everyone ? count : selected.size
 
   const clear = () => { setSelected(new Set()); setEveryone(false) }
   const filter = (patch: Partial<typeof NONE>) => { setFilters({ ...filters, ...patch }); setPage(0); clear() }
   const target = everyone ? { all: true } : { ids: [...selected] }
-  const bulk = (body: object, success: string) => run(() => api.post(`contacts/bulk${everyone ? toQuery(where) : ''}`, { ...body, ...target }), { refresh: ['contacts', 'conversations'], success, done: clear })
+  const bulk = (body: object, success: string) => run(() => api.post(`contacts/bulk${everyone ? toQuery(where) : ''}`, { ...body, ...target }), { refresh: ['contacts', 'conversations', 'groups'], success, done: clear })
 
   const remove = async (one?: Contact) => {
     const label = one ? one.name : `${num(picked)} contact${picked === 1 ? '' : 's'}`
@@ -120,6 +123,14 @@ export default function Contacts() {
                 </form>
               </PopoverContent>
             </Popover>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild><Button variant="outline"><BookUser />Add to group</Button></DropdownMenuTrigger>
+              <DropdownMenuContent className="max-h-72 overflow-y-auto">
+                {groups.map((g) => <DropdownMenuItem key={g.id} onSelect={() => void bulk({ action: 'group', group: g.id }, `Added to ${g.name}`)}>{g.name}</DropdownMenuItem>)}
+                {groups.length > 0 && <DropdownMenuSeparator />}
+                <DropdownMenuItem onSelect={() => setGrouping(true)}><Plus />New group</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             {exportMenu}
             <Button variant="outline" className="text-danger-foreground" disabled={pending} onClick={() => void remove()}><Trash2 />Delete</Button>
           </FilterBar>
@@ -127,6 +138,7 @@ export default function Contacts() {
           <FilterBar>
             <SearchInput value={q} onChange={(v) => { setQ(v); setPage(0) }} placeholder="Search contacts" />
             <FilterSelect label="Tag" all="All tags" value={filters.tag} onChange={(tag) => filter({ tag })} options={tags} />
+            {groups.length > 0 && <FilterSelect label="Group" all="All groups" value={filters.group} onChange={(group) => filter({ group })} options={groups.map((g) => ({ value: g.id, label: g.name }))} />}
             <FilterSelect label="Opt-in status" all="Any consent" value={filters.optIn} onChange={(optIn) => filter({ optIn })} options={(Object.keys(OPT_IN_LABEL) as OptIn[]).map((value) => ({ value, label: OPT_IN_LABEL[value] }))} />
             <FilterSelect label="Contact status" all="Any status" value={filters.status} onChange={(status) => filter({ status })} options={[{ value: 'active', label: 'Active' }, { value: 'blocked', label: 'Blocked' }]} />
           </FilterBar>
@@ -145,6 +157,7 @@ export default function Contacts() {
         </div>
       </Card>
       <ContactDialog open={editing !== null} onOpenChange={(o) => !o && setEditing(null)} contact={editing === 'new' ? null : editing} />
+      <NameGroupDialog open={grouping} onOpenChange={setGrouping} onCreated={(g) => void bulk({ action: 'group', group: g.id }, `Added to ${g.name}`)} />
       <ImportDialog open={importing} onOpenChange={setImporting} />
     </>
   )

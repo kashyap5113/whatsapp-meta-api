@@ -16,6 +16,7 @@ for prefix, view in {
     "activity": core.ActivityViewSet,
     "notifications": core.NotificationViewSet,
     "contacts": crm.ContactViewSet,
+    "groups": crm.GroupViewSet,
     "conversations": crm.ConversationViewSet,
     "media": crm.MediaViewSet,
     "accounts": wa.AccountViewSet,
